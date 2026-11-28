@@ -16,7 +16,8 @@ on:
         type: string
 
 permissions:
-  contents: read
+  # GitHub only exposes unpublished release assets to repository writers.
+  contents: write
   packages: write
 
 jobs:
@@ -37,7 +38,12 @@ jobs:
           [[ "$INDEX_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
           archive="calibre-web-automated-$VERSION.oci.tar"
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/calibre-web-automated:$VERSION"
-          gh release download "runtime-transfer-v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern "$archive"
+          asset_id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -er --arg tag "runtime-transfer-v$VERSION" --arg name "$archive" '
+              [.[] | select(.draft and .tag_name == $tag) | .assets[]
+               | select(.name == $name and .state == "uploaded") | .id]
+              | select(length == 1) | first')
+          gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$asset_id" > "$archive"
           echo "$ARCHIVE_SHA256  $archive" | sha256sum -c -
           tar -xOf "$archive" index.json | jq -e --arg digest "$INDEX_DIGEST" \
             '.manifests | length == 1 and .[0].digest == $digest'
