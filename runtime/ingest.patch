@@ -1,0 +1,294 @@
+--- a/app/calibre-web-automated/scripts/ingest_processor.py
++++ b/app/calibre-web-automated/scripts/ingest_processor.py
+@@ -869,8 +869,7 @@
+                     print(f"[ingest-processor] WARN: Kindle EPUB fixer did not produce a valid output file. Importing original.", flush=True)
+             except OSError as e:
+                 if e.errno == 36: # Filename too long
+-                    print(f"[ingest-processor] Skipping file due to OS path length error: {book_path}", flush=True)
+-                    return
++                    raise
+                 else:
+                     print(f"[ingest-processor] An error occurred while checking the fixed EPUB path on {book_path}:\n{e}", flush=True)
+                     raise
+@@ -889,8 +888,7 @@
+         source_path = Path(book_path)
+         if not source_path.exists() or source_path.stat().st_size == 0:
+             print(f"[ingest-processor] ERROR: Import file is missing or empty, skipping: {book_path}", flush=True)
+-            self.backup(self.filepath, backup_type="failed") # Backup original file
+-            return
++            raise ValueError(f"Source missing or empty: {book_path}")
+ 
+         # Stage file for import
+         staged_path = Path(self.staging_dir) / source_path.name
+@@ -898,8 +896,7 @@
+             shutil.copy2(source_path, staged_path)
+         except Exception as e:
+             print(f"[ingest-processor] ERROR: Failed to stage file for import: {e}", flush=True)
+-            self.backup(self.filepath, backup_type="failed")
+-            return
++            raise
+ 
+         try:
+             if text:
+@@ -1031,9 +1028,10 @@
+ 
+         except subprocess.CalledProcessError as e:
+             print(f"[ingest-processor] {staged_path.stem} was not able to be added to the Calibre Library due to the following error:\nCALIBREDB EXIT/ERROR CODE: {e.returncode}\n{e.stderr}", flush=True)
+-            self.backup(str(staged_path), backup_type="failed")
++            raise
+         except Exception as e:
+             print(f"[ingest-processor] ingest-processor ran into the following error:\n{e}", flush=True)
++            raise
+         finally:
+             if staged_path.exists():
+                 os.remove(staged_path)
+@@ -1054,14 +1052,12 @@
+         source_path = Path(book_path)
+         if not source_path.exists() or source_path.stat().st_size == 0:
+             print(f"[ingest-processor] ERROR: Source file for add_format is missing or empty, skipping: {book_path}", flush=True)
+-            self.backup(self.filepath, backup_type="failed") # Backup original file
+-            return
++            raise ValueError(f"Source missing or empty: {book_path}")
+ 
+         # Validate that the book exists before attempting to add format
+         if not self._validate_book_exists(book_id):
+             print(f"[ingest-processor] ERROR: Book ID {book_id} not found in library, cannot add format: {os.path.basename(book_path)}", flush=True)
+-            self.backup(self.filepath, backup_type="failed")
+-            return
++            raise ValueError(f"Unknown book ID: {book_id}")
+ 
+         # Stage file for import
+         staged_path = Path(self.staging_dir) / source_path.name
+@@ -1069,8 +1065,7 @@
+             shutil.copy2(source_path, staged_path)
+         except Exception as e:
+             print(f"[ingest-processor] ERROR: Failed to stage file for add_format: {e}", flush=True)
+-            self.backup(self.filepath, backup_type="failed")
+-            return
++            raise
+ 
+         try:
+             result = subprocess.run([
+@@ -1085,9 +1080,10 @@
+         except subprocess.CalledProcessError as e:
+             stderr_output = e.stderr if e.stderr else "No error details available"
+             print(f"[ingest-processor] Failed to add format for book id {book_id}: {os.path.basename(str(staged_path))}\nCALIBREDB EXIT/ERROR CODE: {e.returncode}\nError details: {stderr_output}", flush=True)
+-            self.backup(str(staged_path), backup_type="failed")
++            raise
+         except Exception as e:
+             print(f"[ingest-processor] Unexpected error while adding format for book id {book_id}: {e}", flush=True)
++            raise
+         finally:
+             if staged_path.exists():
+                 os.remove(staged_path)
+@@ -1371,7 +1367,6 @@
+         return run_post_batch_follow_up()
+ 
+     nbp = None
+-    skip_delete = False
+     try:
+         ##############################################################################################
+         # Truncates the filename if it is too long
+@@ -1390,10 +1385,7 @@
+             return 0
+ 
+         if len(name) > allowed_len:
+-            new_name = name[:allowed_len] + ext
+-            new_path = os.path.join(os.path.dirname(filepath), new_name)
+-            os.rename(filepath, new_path)
+-            filepath = new_path
++            raise ValueError(f"Ingest filename exceeds {MAX_LENGTH} characters: {filename}")
+         ###############################################################################################
+         if os.path.isdir(filepath) and Path(filepath).exists():
+             # print(os.listdir(filepath))
+@@ -1419,52 +1411,16 @@
+             ready = nbp.is_file_in_use()
+             if not ready:
+                 print(f"[ingest-processor] WARN: File did not become ready in time or vanished (after {timeout_minutes} minutes): {nbp.filename}", flush=True)
+-                skip_delete = True
++                return 1
++
++        manifest_path = Path(filepath + ".cwa.json")
++        if manifest_path.exists():
++            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
++            if manifest.get("action") == "add_format":
++                nbp.add_format_to_book(int(manifest["book_id"]), filepath)
++                nbp.delete_current_file()
++                manifest_path.unlink()
+                 return 0
+-
+-        # Sidecar manifest handling for explicit actions (e.g., add_format)
+-        manifest_path = filepath + ".cwa.json"
+-        try:
+-            if Path(manifest_path).exists():
+-                with open(manifest_path, 'r', encoding='utf-8') as mf:
+-                    manifest = json.load(mf)
+-                action = manifest.get("action")
+-                if action == "add_format":
+-                    success = False
+-                    try:
+-                        book_id = int(manifest.get("book_id", -1))
+-                    except Exception:
+-                        book_id = -1
+-                    
+-                    if book_id > -1:
+-                        # Validate book exists before attempting add_format
+-                        if nbp._validate_book_exists(book_id):
+-                            nbp.add_format_to_book(book_id, filepath)
+-                            success = True
+-                        else:
+-                            print(f"[ingest-processor] ERROR: Book ID {book_id} not found in library for {os.path.basename(filepath)}", flush=True)
+-                            nbp.backup(filepath, backup_type="failed")
+-                    else:
+-                        print(f"[ingest-processor] ERROR: Invalid book_id in manifest for {os.path.basename(filepath)}", flush=True)
+-                        nbp.backup(filepath, backup_type="failed")
+-                    
+-                    # Cleanup manifest: delete on success, preserve on failure for debugging
+-                    try:
+-                        if success:
+-                            os.remove(manifest_path)
+-                        else:
+-                            failed_manifest_path = manifest_path.replace(".cwa.json", ".cwa.failed.json")
+-                            os.rename(manifest_path, failed_manifest_path)
+-                            print(f"[ingest-processor] Preserved failed manifest: {os.path.basename(failed_manifest_path)}", flush=True)
+-                    except Exception as e:
+-                        print(f"[ingest-processor] WARN: Failed to handle manifest cleanup: {e}", flush=True)
+-                    
+-                    nbp.set_library_permissions()
+-                    nbp.delete_current_file()
+-                    return 0
+-        except Exception as e:
+-            print(f"[ingest-processor] Error processing manifest file: {e}", flush=True)
+-            # Continue with normal processing if manifest handling fails
+ 
+         # Check if the user has chosen to exclude files of this type from the ingest process
+         # Remove . (dot), check is against exclude whitout dot
+@@ -1472,7 +1428,6 @@
+         if ext in nbp.ingest_ignored_formats:
+             # Do NOT delete ignored temporary files; they may be renamed shortly (e.g. .uploading -> .epub)
+             print(f"[ingest-processor] Skipping ignored/temporary file (no action taken): {nbp.filename}", flush=True)
+-            skip_delete = True
+             return 0
+ 
+         if nbp.is_target_format: # File can just be imported
+@@ -1492,6 +1447,9 @@
+                     convert_successful, converted_filepath = nbp.convert_to_kepub()
+                 else: # File is not in the convert ignore list and target is not kepub, so we start the regular conversion process
+                     convert_successful, converted_filepath = nbp.convert_book()
++
++                if not convert_successful and nbp.input_format not in nbp.convert_ignored_formats:
++                    raise RuntimeError(f"Conversion failed: {nbp.filename}")
+ 
+                 if convert_successful: # If previous conversion process was successful, remove tmp files and import into library
+                     nbp.add_book_to_library(converted_filepath) # type: ignore
+@@ -1515,18 +1473,19 @@
+                                 if os.path.exists(filepath) and os.path.getsize(filepath) > 0:
+                                     nbp.add_format_to_book(int(target_book_id), filepath)
+                                 else:
+-                                    print(f"[ingest-processor] Original file no longer exists or is empty, cannot retain format: {filepath}", flush=True)
++                                    raise ValueError(f"Original file missing or empty: {filepath}")
+                             else:
+-                                print(f"[ingest-processor] Could not find book ID to add retained format for: {nbp.filename}", flush=True)
++                                raise ValueError(f"Missing book ID for retained format: {nbp.filename}")
+                         except Exception as e:
+-                            print(f"[ingest-processor] Error adding retained format: {e}", flush=True)
++                            raise RuntimeError(f"Could not retain original format: {filepath}") from e
+ 
+             elif nbp.can_convert and not nbp.auto_convert_on: # Books not in target format but Auto-Converter is off so files are imported anyway
+                 print(f"\n[ingest-processor]: {nbp.filename} not in target format but CWA Auto-Convert is deactivated so importing the file anyway...", flush=True)
+                 nbp.add_book_to_library(filepath)
+             else:
+-                print(f"[ingest-processor]: Cannot convert {nbp.filepath}. {nbp.input_format} is currently unsupported / is not a known ebook format.", flush=True)
+-
++                raise ValueError(f"Unsupported ebook format: {nbp.input_format}")
++
++        nbp.delete_current_file()
+         return 0
+ 
+     except Exception as e:
+@@ -1541,14 +1500,6 @@
+                 print(f"[ingest-processor] Error setting library permissions during cleanup: {e}", flush=True)
+ 
+             try:
+-                if skip_delete:
+-                    print(f"[ingest-processor] Skipping delete for ignored/temporary file: {nbp.filename}", flush=True)
+-                else:
+-                    nbp.delete_current_file()
+-            except Exception as e:
+-                print(f"[ingest-processor] Error deleting current file during cleanup: {e}", flush=True)
+-
+-            try:
+                 # Cleanup the temp conversion folder, which now contains the staging dir
+                 shutil.rmtree(nbp.tmp_conversion_dir, ignore_errors=True)
+             except Exception as e:
+--- a/etc/s6-overlay/s6-rc.d/cwa-ingest-service/run
++++ b/etc/s6-overlay/s6-rc.d/cwa-ingest-service/run
+@@ -400,14 +400,7 @@
+                                         # Still busy, keep in queue
+                                         echo "$queued_file" >> "$temp_queue"
+                                 elif [ $retry_exit -eq 124 ]; then
+-                                        # Timeout, remove problematic file
+-                                        echo "[cwa-ingest-service] TIMEOUT on retry: $queued_file, removing"
+-                                        if [ -d "/config/processed_books/failed" ]; then
+-                                                local timestamp=$(date '+%Y%m%d_%H%M%S')
+-                                                local failed_filename="${timestamp}_retry_timeout_$(basename "$queued_file")"
+-                                                cp "$queued_file" "/config/processed_books/failed/$failed_filename" 2>/dev/null || true
+-                                        fi
+-                                        rm -f "$queued_file" 2>/dev/null || true
++                                        echo "safety_timeout:$(basename "$queued_file"):$(date -Iseconds)" > "$STATUS_FILE"
+                                         mark_recent_path "$queued_file"
+                                 elif [ $retry_exit -eq 0 ]; then
+                                         echo "[cwa-ingest-service] Successfully processed retry: $queued_file"
+@@ -415,6 +408,7 @@
+                                         touch "$INGEST_BATCH_LAST_SUCCESS_FILE" 2>/dev/null || true
+                                 else
+                                         echo "[cwa-ingest-service] Error on retry: $queued_file (exit: $retry_exit)"
++                                        echo "error:$(basename "$queued_file"):$retry_exit" > "$STATUS_FILE"
+                                         mark_recent_path "$queued_file"
+                                 fi
+                         else
+@@ -488,14 +482,6 @@
+                 echo "[cwa-ingest-service] SAFETY TIMEOUT: $filepath took longer than safety timeout of ${safety_timeout} seconds"
+                 echo "[cwa-ingest-service] This indicates a serious issue - processor should have timed out internally at ${configured_timeout} seconds"
+                 echo "safety_timeout:$filename:$(date '+%Y-%m-%d %H:%M:%S')" > "$STATUS_FILE"
+-                # Move problematic file to failed backup with timestamp
+-                if [ -d "/config/processed_books/failed" ]; then
+-                        local timestamp=$(date '+%Y%m%d_%H%M%S')
+-                        local failed_filename="${timestamp}_safety_timeout_${filename}"
+-                        echo "[cwa-ingest-service] Moving $filename to failed backup as $failed_filename"
+-                        cp "$filepath" "/config/processed_books/failed/$failed_filename" 2>/dev/null || true
+-                fi
+-                rm -f "$filepath" 2>/dev/null || true
+                 mark_recent_path "$filepath"
+         elif [ $exit_code -eq 2 ]; then
+                 echo "[cwa-ingest-service] Processor busy, adding to retry queue: $filepath"
+@@ -526,7 +512,6 @@
+                 maybe_run_post_batch_follow_up
+         fi
+ 
+-        echo "idle" > "$STATUS_FILE"
+ }
+ 
+ if [ "${CWA_INGEST_SERVICE_TEST_MODE:-0}" = "1" ]; then
+--- a/app/calibre-web-automated/cps/cwa_functions.py
++++ b/app/calibre-web-automated/cps/cwa_functions.py
+@@ -999,7 +999,7 @@
+ 
+     next_scan_run = get_next_duplicate_scan_run(cwa_settings)
+ 
+-    return render_title_template("cwa_settings.html", title=_("Calibre-Web Automated User Settings"), page="cwa-settings",
++    return render_title_template("cwa_settings.html", title=_("Calibre-Web Automated User Settings"), page="cwa-settings", ingest_status=get_ingest_status(),
+                                     cwa_settings=cwa_settings, ignorable_formats=ignorable_formats, target_formats=target_formats,
+                                     automerge_options=automerge_options, autoingest_options=autoingest_options,
+                                     hardcover_token_available=hardcover_token_available,
+--- a/app/calibre-web-automated/cps/templates/cwa_settings.html
++++ b/app/calibre-web-automated/cps/templates/cwa_settings.html
+@@ -1,5 +1,8 @@
+ {% extends "layout.html" %}
+ {% block flash %}
++{% if ingest_status.state in ('error', 'safety_timeout') %}
++<div class="alert alert-danger" role="alert">{{ _('Import failed for %(filename)s. Check the ingest folder and the service log.', filename=ingest_status.filename) }}</div>
++{% endif %}
+ <div id="spinning_success" class="row-fluid text-center" style="display:none;">
+     <div class="alert alert-info"><img id="img-spinner" src="{{ url_for('static', filename='css/libs/images/loading-icon.gif') }}"/></div>
+ </div>

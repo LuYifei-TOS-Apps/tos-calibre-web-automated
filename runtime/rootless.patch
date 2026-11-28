@@ -1,0 +1,132 @@
+--- a/etc/s6-overlay/s6-rc.d/cwa-init/run
++++ b/etc/s6-overlay/s6-rc.d/cwa-init/run
+@@ -54,16 +54,6 @@
+ 
+ # Pre-stage some files & directories for permissions purposes
+ mkdir -p /app/calibre-web-automated/cps/cache
+-
+-# permissions (skip chown on network shares for bind mounts, but still fix /app)
+-if [ "${NETWORK_SHARE_MODE,,}" = "true" ] || [ "${NETWORK_SHARE_MODE}" = "1" ] || [ "${NETWORK_SHARE_MODE,,}" = "yes" ] || [ "${NETWORK_SHARE_MODE,,}" = "on" ]; then
+-  echo "[cwa-init] NETWORK_SHARE_MODE=true detected; skipping initial chown of /config"
+-  chown -R abc:abc /app/calibre-web-automated/cps/cache
+-else
+-  chown -R abc:abc \
+-    /config \
+-    /app/calibre-web-automated/cps/cache
+-fi
+ 
+ export CALIBRE_DBPATH=/config
+ 
+@@ -108,16 +98,7 @@
+ if [ -n "$INGEST_DIR" ]; then
+   # Create directory if missing
+   mkdir -p "$INGEST_DIR" 2>/dev/null || true
+-  # Set ownership unless network share mode (only skip for /cwa-book-ingest)
+-  if [ "${NETWORK_SHARE_MODE,,}" = "true" ] || [ "${NETWORK_SHARE_MODE}" = "1" ] || [ "${NETWORK_SHARE_MODE,,}" = "yes" ] || [ "${NETWORK_SHARE_MODE,,}" = "on" ]; then
+-    if [ "$INGEST_DIR" = "/cwa-book-ingest" ]; then
+-      echo "[cwa-init] NETWORK_SHARE_MODE=true detected; skipping chown of $INGEST_DIR"
+-    else
+-      chown -R abc:abc "$INGEST_DIR" 2>/dev/null || true
+-    fi
+-  else
+-    chown -R abc:abc "$INGEST_DIR" 2>/dev/null || true
+-  fi
++
+ fi
+ 
+ # For Calibre Plugins
+@@ -238,49 +219,6 @@
+ #  Set required permissions
+ #------------------------------------------------------------------------------------------------------------------------
+ 
+-# In addition to /config and /app/calibre-web-automated, parse required dirs from dirs.json
+-declare -a requiredDirs=("/config" "/app/calibre-web-automated" "/calibre-library")
+-if [ -f /app/calibre-web-automated/dirs.json ]; then
+-  while IFS= read -r dir; do
+-    [ -n "$dir" ] && requiredDirs+=("$dir")
+-  done < <(
+-    python3 - <<'PY'
+-import json
+-try:
+-    with open('/app/calibre-web-automated/dirs.json', 'r', encoding='utf-8') as f:
+-        data = json.load(f)
+-    if isinstance(data, dict):
+-        for value in data.values():
+-            if isinstance(value, str):
+-                print(value)
+-except Exception:
+-    pass
+-PY
+-  )
+-fi
+-
+-dirs=$(printf ", %s" "${requiredDirs[@]}")
+-dirs=${dirs:1}
+-
+-echo "[cwa-init] Preparing to set ownership of everything in$dirs to abc:abc..."
+-
+-for d in "${requiredDirs[@]}"; do
+-  if [ "${NETWORK_SHARE_MODE,,}" = "true" ] || [ "${NETWORK_SHARE_MODE}" = "1" ] || [ "${NETWORK_SHARE_MODE,,}" = "yes" ] || [ "${NETWORK_SHARE_MODE,,}" = "on" ]; then
+-    case "$d" in
+-      /config|/config/*|/calibre-library|/calibre-library/*|/cwa-book-ingest|/cwa-book-ingest/*)
+-        echo "[cwa-init] NETWORK_SHARE_MODE=true detected; skipping chown of $d"
+-        continue
+-        ;;
+-    esac
+-  fi
+-  chown -R abc:abc "$d"
+-  if [[ $? == 0 ]]; then
+-    echo "[cwa-init] Successfully set permissions for '$d'!"
+-  elif [[ $? > 0 ]]; then
+-    echo "[cwa-init] Service could not successfully set permissions for '$d' (see errors above)."
+-  fi
+-done
+-
+ #------------------------------------------------------------------------------------------------------------------------
+ #  Qt6 / Kernel compatibility check (conditional ABI tag stripping)
+ #------------------------------------------------------------------------------------------------------------------------
+--- a/app/calibre-web-automated/cps/render_template.py
++++ b/app/calibre-web-automated/cps/render_template.py
+@@ -166,12 +166,12 @@
+ # Gets the date the last cwa update notification was displayed
+ def get_cwa_last_notification() -> str:
+     current_date = datetime.now().strftime("%Y-%m-%d")
+-    if not os.path.isfile('/app/cwa_update_notice'):
+-        with open('/app/cwa_update_notice', 'w') as f:
++    if not os.path.isfile('/config/.cwa_update_notice'):
++        with open('/config/.cwa_update_notice', 'w') as f:
+             f.write(current_date)
+         return "0001-01-01"
+     else:
+-        with open('/app/cwa_update_notice', 'r') as f:
++        with open('/config/.cwa_update_notice', 'r') as f:
+             last_notification = f.read()
+     return last_notification
+ 
+@@ -192,7 +192,7 @@
+             flash(_(message), category="cwa_update")
+             print(f"[cwa-update-notification-service] {message}", flush=True)
+ 
+-        with open('/app/cwa_update_notice', 'w') as f:
++        with open('/config/.cwa_update_notice', 'w') as f:
+             f.write(current_date)
+         return
+     else:
+@@ -200,7 +200,7 @@
+ 
+ # Notify users once about theme migration to caliBlur
+ def theme_migration_notification() -> None:
+-    notice_file = '/app/theme_migration_notice'
++    notice_file = '/config/.theme_migration_notice'
+     current_date = datetime.now().strftime("%Y-%m-%d")
+     
+     # Check if notification already shown today
+@@ -235,7 +235,7 @@
+             return
+         po_path = f"cps/translations/{lang}/LC_MESSAGES/messages.po"
+         current_date = datetime.now().strftime("%Y-%m-%d")
+-        notice_file = f"/app/cwa_translation_notice_{lang}"
++        notice_file = f"/config/.cwa_translation_notice_{lang}"
+         missing_count = 0
+         if os.path.isfile(po_path):
+             try:

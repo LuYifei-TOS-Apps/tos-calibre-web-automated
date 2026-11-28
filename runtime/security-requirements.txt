@@ -1,0 +1,10 @@
+curl_cffi>=0.15.0
+httplib2>=0.32.0
+lxml>=6.1.0
+msgpack>=1.2.3
+oauthlib>=4.0.1
+pyasn1>=0.6.5
+soupsieve>=4.0.0
+urllib3>=2.8.0
+selenium>=4.49.0
+pip

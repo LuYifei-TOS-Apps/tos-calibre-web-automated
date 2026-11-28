@@ -1,7 +1,7 @@
 {
   "id": "calibre-web-automated",
-  "recipe": "calibre-web-automated-v1",
-  "version": "4.0.8.1",
+  "recipe": "calibre-web-automated-v2",
+  "version": "4.0.8.2",
   "publisher": "Lu Yifei",
   "help": "https://github.com/LuYifei-TOS-Apps/tos-calibre-web-automated#readme",
   "official": "https://github.com/crocodilestick/Calibre-Web-Automated",
@@ -13,21 +13,21 @@
       "auth": "Calibre-Web Automated contributors",
       "descript": "Import ebooks into a Calibre library and browse or download them through a web interface and OPDS.",
       "important": "Open port 19199 on a trusted network. Retrieve the generated administrator password from the app container.",
-      "release_note": "Initial TOS package for Calibre-Web Automated 4.0.8."
+      "release_note": "All services run as UID 1000. Failed imports retain the source file and report an error."
     },
     "zh-cn": {
       "name": "Calibre-Web Automated",
       "auth": "Calibre-Web Automated 贡献者",
       "descript": "将电子书导入 Calibre 书库，并通过网页或 OPDS 浏览和下载。",
       "important": "请在可信网络使用 19199 端口，并从应用容器读取首次生成的管理员密码。",
-      "release_note": "首次发布 Calibre-Web Automated 4.0.8 的 TOS 安装包。"
+      "release_note": "所有服务使用 UID 1000 运行。导入失败会保留源文件，并显示错误。"
     },
     "zh-hk": {
       "name": "Calibre-Web Automated",
       "auth": "Calibre-Web Automated 貢獻者",
       "descript": "將電子書匯入 Calibre 書庫，並透過網頁或 OPDS 瀏覽及下載。",
       "important": "請於可信網絡使用 19199 連接埠，並從應用程式容器讀取首次產生的管理員密碼。",
-      "release_note": "首次發佈 Calibre-Web Automated 4.0.8 的 TOS 安裝套件。"
+      "release_note": "所有服務使用 UID 1000 執行。匯入失敗時會保留來源檔案並顯示錯誤。"
     }
   }
 }

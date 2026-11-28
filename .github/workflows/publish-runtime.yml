@@ -1,0 +1,47 @@
+name: Publish tested runtime
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Tested TOS package version
+        required: true
+        type: string
+      archive_sha256:
+        description: SHA-256 of the tested OCI archive
+        required: true
+        type: string
+      index_digest:
+        description: OCI index digest pinned in the tested packages
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Publish verified OCI index and all platform manifests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
+          INDEX_DIGEST: ${{ inputs.index_digest }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){3}$ ]]
+          [[ "$ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$INDEX_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          archive="calibre-web-automated-$VERSION.oci.tar"
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/calibre-web-automated:$VERSION"
+          gh release download "runtime-transfer-v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern "$archive"
+          echo "$ARCHIVE_SHA256  $archive" | sha256sum -c -
+          tar -xOf "$archive" index.json | jq -e --arg digest "$INDEX_DIGEST" \
+            '.manifests | length == 1 and .[0].digest == $digest'
+          printf '%s' "$GH_TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          skopeo copy --all --preserve-digests --retry-times 3 "oci-archive:$archive:$VERSION" "docker://$image"
+          skopeo inspect --raw "docker://$image" > published-index.json
+          echo "${INDEX_DIGEST#sha256:}  published-index.json" | sha256sum -c -
